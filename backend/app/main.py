@@ -11,6 +11,8 @@ _DEFAULT_ORIGINS = [
     "http://localhost:3000",
     "https://veridex.fyi",
     "https://www.veridex.fyi",
+    # Temporary exact origin for PR #2 smoke testing; remove after production validation.
+    "https://veridex-git-fix-critique-failu-d13860-maheshs-projects-3235d07d.vercel.app",
 ]
 
 # Optional: override / extend via env var (comma-separated).
