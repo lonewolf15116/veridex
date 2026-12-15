@@ -22,3 +22,35 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+  backend-connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check backend health and browser preflights (no model calls)
+        shell: bash
+        run: |
+          set -u
+          api=https://veridex-backend-n0nf.onrender.com
+          failed=0
+          echo '=== Backend health ==='
+          if ! curl --silent --show-error --fail-with-body --connect-timeout 15 --max-time 90 --include "$api/health"; then
+            failed=1
+          fi
+          echo
+          for origin in 'https://veridex.fyi' 'https://veridex-git-fix-critique-failu-d13860-maheshs-projects-3235d07d.vercel.app'; do
+            echo "=== CORS preflight: $origin ==="
+            headers=$(mktemp)
+            if curl --silent --show-error --fail-with-body --connect-timeout 15 --max-time 30 --dump-header "$headers" --request OPTIONS "$api/api/v1/critique/stream" --header "Origin: $origin" --header 'Access-Control-Request-Method: POST' --header 'Access-Control-Request-Headers: content-type'; then
+              cat "$headers"
+              if ! tr -d '\r' < "$headers" | grep -Fxi "access-control-allow-origin: $origin"; then
+                echo 'Expected allow-origin header absent'
+                failed=1
+              fi
+            else
+              cat "$headers"
+              failed=1
+            fi
+            rm -f "$headers"
+            echo
+          done
+          exit "$failed"
