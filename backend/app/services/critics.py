@@ -13,12 +13,13 @@ Design rules:
   - Output is strict JSON validated by Pydantic.
   - Severity cap: at most 1 critical and 3 high per lens.
   - Each lens focuses ONLY on its angle — no cross-lens bleed.
-  - Provider-agnostic wrapper: `run_critic_pass(lens, input_text, model="openai:gpt-5-mini")`.
+  - Provider-agnostic wrapper: `run_critic_pass(lens, input_text, model="openai:gpt-6.1-terra")`.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -298,6 +299,18 @@ def _build_prompt(lens: str, input_text: str, retry: bool = False, stage: str | 
 
 # ---------- Runner ----------
 
+DEFAULT_CRITIC_MODEL = "openai:gpt-6.1-terra"
+
+
+def resolve_critic_model(model: str | None = None) -> str:
+    """Explicit evaluation overrides win; otherwise use deployment configuration."""
+    selected = model if model is not None else os.getenv("VERIDEX_CRITIC_MODEL", DEFAULT_CRITIC_MODEL)
+    selected = selected.strip()
+    provider, sep, model_id = selected.partition(":")
+    if provider != "openai" or not sep or not model_id.strip():
+        raise ValueError("Critic model must be configured as openai:<model_id>")
+    return selected
+
 def _parse_provider_model(model: str) -> tuple[str, str]:
     if ":" not in model:
         raise ValueError(f"Model must be in 'provider:model_id' form, got: {model}")
@@ -342,7 +355,7 @@ def _parse_and_validate(lens: str, raw: str) -> CriticPassResult:
 def _draft_pass(
     lens: str,
     input_text: str,
-    model: str = "openai:gpt-5-mini",
+    model: str | None = None,
     stage: str | None = None,
 ) -> CriticPassResult:
     """
@@ -360,7 +373,7 @@ def _draft_pass(
     if not input_text or not input_text.strip():
         raise ValueError("input_text must be non-empty")
 
-    provider, model_id = _parse_provider_model(model)
+    provider, model_id = _parse_provider_model(resolve_critic_model(model))
 
     if provider != "openai":
         raise ValueError(f"Unsupported provider: {provider}")
@@ -396,7 +409,7 @@ def cap_missing_criticals(result: CriticPassResult) -> CriticPassResult:
 def run_critic_pass(
     lens: str,
     input_text: str,
-    model: str = "openai:gpt-5-mini",
+    model: str | None = None,
     stage: str | None = None,
 ) -> CriticPassResult:
     """Draft a critique for one lens, then (for CHECKED_LENSES) run the checker pass over it.
@@ -404,6 +417,7 @@ def run_critic_pass(
     stage=None is the plain paste-a-plan critique, unchanged. A stage switches on idea-stage
     calibration and gap tags (idea builder, Revision 2).
     """
+    model = resolve_critic_model(model)
     result = _draft_pass(lens, input_text, model, stage)
     if lens in CHECKED_LENSES:
         from app.services.checker import check_pass  # local import avoids a circular import
