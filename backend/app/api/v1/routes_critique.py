@@ -27,10 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -46,6 +47,7 @@ from app.services.critics import (
 
 
 router = APIRouter()
+log = logging.getLogger("veridex.critique")
 
 LENSES = ["pre_mortem", "unit_economics", "adversarial_competitor", "execution_risk", "evidence_audit"]
 
@@ -57,12 +59,41 @@ RATE_LIMIT   = 5          # max requests per window
 WINDOW_SECS  = 3600       # 1 hour
 
 _ip_buckets: dict[str, list[float]] = defaultdict(list)
+_refine_buckets: dict[str, list[float]] = defaultdict(list)
+_service_requests: deque[float] = deque()
+SERVICE_RATE_LIMIT = max(1, int(os.getenv("VERIDEX_HOURLY_REQUEST_LIMIT", "60")))
+
+
+def _check_service_limit() -> None:
+    now = time.monotonic()
+    while _service_requests and _service_requests[0] <= now - WINDOW_SECS:
+        _service_requests.popleft()
+    if len(_service_requests) >= SERVICE_RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Service is temporarily at capacity.",
+                            headers={"Retry-After": str(max(1, int(_service_requests[0] + WINDOW_SECS - now) + 1))})
+    _service_requests.append(now)
+
+
+def _check_refinement_limit(ip: str) -> None:
+    now = time.monotonic()
+    for key in list(_refine_buckets):
+        if not any(t > now - WINDOW_SECS for t in _refine_buckets[key]):
+            del _refine_buckets[key]
+    bucket = [t for t in _refine_buckets[ip] if t > now - WINDOW_SECS]
+    if len(bucket) >= RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Refinement rate limit exceeded.")
+    bucket.append(now)
+    _refine_buckets[ip] = bucket
+
 
 
 def _check_rate_limit(ip: str) -> None:
     """Raise HTTP 429 if the IP has exceeded RATE_LIMIT requests in the last hour."""
     now  = time.monotonic()
     cutoff = now - WINDOW_SECS
+    for key in list(_ip_buckets):
+        if not any(t > cutoff for t in _ip_buckets[key]):
+            del _ip_buckets[key]
     bucket = [t for t in _ip_buckets[ip] if t > cutoff]
     if len(bucket) >= RATE_LIMIT:
         # The oldest request in the window is the next one to expire.
@@ -98,6 +129,7 @@ class CritiqueRequest(BaseModel):
     )
     lenses: list[str] | None = Field(
         default=None,
+        max_length=len(LENSES),
         description="Evaluation only: run just these lenses. Ignored without a valid X-Eval-Token.",
     )
     stage: Stage | None = Field(
@@ -106,6 +138,7 @@ class CritiqueRequest(BaseModel):
     )
     answers: list[builder.Answer] | None = Field(
         default=None,
+        max_length=len(builder.QUESTION_BANK),
         description="Idea builder full form: answers given up front. Requires stage.",
     )
     refine: RefineRequest | None = Field(
@@ -134,10 +167,12 @@ async def _run_one(lens: str, strategy_doc: str, queue: asyncio.Queue, stage: st
         await queue.put(
             _sse("pass_completed", {"lens": lens, "result": result.model_dump(exclude_none=stage is None)})
         )
-    except CriticValidationError as e:
-        await queue.put(_sse("error", {"lens": lens, "reason": f"validation: {e.reason}"}))
+    except CriticValidationError:
+        log.warning("Critic validation failed: %s", lens)
+        await queue.put(_sse("error", {"lens": lens, "reason": "Analysis validation failed.", "code": "validation"}))
     except Exception as e:  # noqa: BLE001
-        await queue.put(_sse("error", {"lens": lens, "reason": f"{type(e).__name__}: {e}"}))
+        log.warning("Critic failed: %s (%s)", lens, type(e).__name__)
+        await queue.put(_sse("error", {"lens": lens, "reason": "Analysis temporarily unavailable.", "code": "provider_error"}))
 
 
 async def _stream(
@@ -176,6 +211,7 @@ async def critique_stream(
     x_eval_token: str | None = Header(default=None),
 ):
     is_eval = _is_eval(x_eval_token)
+    ip = request.client.host if request.client else "unknown"
     stage = body.stage
     if (body.answers or body.refine) and stage is None:
         raise HTTPException(status_code=422, detail={"message": "answers and refine need a stage."})
@@ -187,12 +223,16 @@ async def critique_stream(
         lenses = builder.lenses_for_answers(body.refine.answers)
         if not lenses:
             raise HTTPException(status_code=422, detail={"message": "Answer at least one question to refine."})
+        if not is_eval:
+            _check_service_limit()
         if not is_eval and not builder.redeem_refine_token(body.refine.token):
             raise HTTPException(
                 status_code=409,
                 detail={"message": "This critique's free refinement has already been used or has expired. Start a new critique to refine again.",
                         "code_status": "refine_unavailable"},
             )
+        if not is_eval:
+            _check_refinement_limit(ip)
         doc = builder.compose_brief(body.strategy_doc, stage, body.refine.answers)
         answered = [a for a in body.refine.answers if not a.skipped and (a.text.strip() or a.numbers)]
         refinement = {
@@ -209,9 +249,9 @@ async def critique_stream(
             unknown = [l for l in body.lenses if l not in LENSES]
             if unknown:
                 raise HTTPException(status_code=422, detail={"message": f"Unknown lenses: {unknown}"})
-            lenses = body.lenses
+            lenses = list(dict.fromkeys(body.lenses))
     else:
-        ip = request.client.host if request.client else "unknown"
+        _check_service_limit()
         _check_rate_limit(ip)
 
     doc = body.strategy_doc if stage is None else builder.compose_brief(body.strategy_doc, stage, body.answers or [])
