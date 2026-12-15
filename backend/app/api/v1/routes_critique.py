@@ -71,10 +71,9 @@ def _check_service_limit() -> None:
     if len(_service_requests) >= SERVICE_RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Service is temporarily at capacity.",
                             headers={"Retry-After": str(max(1, int(_service_requests[0] + WINDOW_SECS - now) + 1))})
-    _service_requests.append(now)
 
 
-def _check_refinement_limit(ip: str) -> None:
+def _check_refinement_limit(ip: str, consume: bool = False) -> None:
     now = time.monotonic()
     for key in list(_refine_buckets):
         if not any(t > now - WINDOW_SECS for t in _refine_buckets[key]):
@@ -82,8 +81,9 @@ def _check_refinement_limit(ip: str) -> None:
     bucket = [t for t in _refine_buckets[ip] if t > now - WINDOW_SECS]
     if len(bucket) >= RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Refinement rate limit exceeded.")
-    bucket.append(now)
-    _refine_buckets[ip] = bucket
+    if consume:
+        bucket.append(now)
+        _refine_buckets[ip] = bucket
 
 
 
@@ -225,6 +225,7 @@ async def critique_stream(
             raise HTTPException(status_code=422, detail={"message": "Answer at least one question to refine."})
         if not is_eval:
             _check_service_limit()
+            _check_refinement_limit(ip)
         if not is_eval and not builder.redeem_refine_token(body.refine.token):
             raise HTTPException(
                 status_code=409,
@@ -232,7 +233,8 @@ async def critique_stream(
                         "code_status": "refine_unavailable"},
             )
         if not is_eval:
-            _check_refinement_limit(ip)
+            _check_refinement_limit(ip, consume=True)
+            _service_requests.append(time.monotonic())
         doc = builder.compose_brief(body.strategy_doc, stage, body.refine.answers)
         answered = [a for a in body.refine.answers if not a.skipped and (a.text.strip() or a.numbers)]
         refinement = {
@@ -253,6 +255,7 @@ async def critique_stream(
     else:
         _check_service_limit()
         _check_rate_limit(ip)
+        _service_requests.append(time.monotonic())
 
     doc = body.strategy_doc if stage is None else builder.compose_brief(body.strategy_doc, stage, body.answers or [])
     return _response(_stream(doc, lenses, stage))
