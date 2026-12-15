@@ -89,9 +89,9 @@ def test_only_checked_lenses_get_checked(monkeypatch):
 
     def fake(model_id, prompt):
         calls.append(prompt)
-        if prompt.startswith("You are the CHECKER"):
+        if "You are the CHECKER" in prompt.instructions:
             return _verdict("Strong", [{"index": 0, "action": "keep"}])
-        lens = prompt.split('"lens": "')[1].split('"')[0]
+        lens = prompt.instructions.split('"lens": "')[1].split('"')[0]
         return json.dumps({"lens": lens, "summary": "s",
                            "flaws": [{"title": "t", "severity": "critical", "description": "d", "question": "q"}]})
 
