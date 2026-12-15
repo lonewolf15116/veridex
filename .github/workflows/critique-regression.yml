@@ -1,0 +1,113 @@
+name: Critique regression
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/critique-regression.yml'
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+  backend-connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check backend health and browser preflights (no model calls)
+        shell: bash
+        run: |
+          set -u
+          api=https://veridex-backend-n0nf.onrender.com
+          failed=0
+          echo '=== Backend health ==='
+          if ! curl --silent --show-error --fail-with-body --connect-timeout 15 --max-time 90 --include "$api/health"; then
+            failed=1
+          fi
+          echo
+          for origin in 'https://veridex.fyi' 'https://veridex-git-fix-critique-failu-d13860-maheshs-projects-3235d07d.vercel.app'; do
+            echo "=== CORS preflight: $origin ==="
+            headers=$(mktemp)
+            if curl --silent --show-error --fail-with-body --connect-timeout 15 --max-time 30 --dump-header "$headers" --request OPTIONS "$api/api/v1/critique/stream" --header "Origin: $origin" --header 'Access-Control-Request-Method: POST' --header 'Access-Control-Request-Headers: content-type'; then
+              cat "$headers"
+              if ! tr -d '\r' < "$headers" | grep -Fxi "access-control-allow-origin: $origin"; then
+                echo 'Expected allow-origin header absent'
+                failed=1
+              fi
+            else
+              cat "$headers"
+              failed=1
+            fi
+            rm -f "$headers"
+            echo
+          done
+          exit "$failed"
+
+  live-smoke:
+    # One-shot diagnostic: run only on the specific PR update, never on retries or future commits.
+    if: github.event.action == 'synchronize' && github.event.before == 'f83463a75457707d2225e833c77e09f95863a565' && github.run_attempt == 1
+    needs: backend-connectivity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Submit one synthetic critique and validate terminal lens results
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, re, urllib.request
+          expected = {"pre_mortem", "unit_economics", "adversarial_competitor", "execution_risk", "evidence_audit"}
+          origin = "https://veridex-git-fix-critique-failu-d13860-maheshs-projects-3235d07d.vercel.app"
+          body = {"strategy_doc": "A fictional local bakery plans to sell bread subscriptions to 20 households at 12 pounds per month. Costs and demand have not been measured. Test whether the plan is viable."}
+          request = urllib.request.Request("https://veridex-backend-n0nf.onrender.com/api/v1/critique/stream", data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Origin": origin, "Accept": "text/event-stream"}, method="POST")
+          started, succeeded, failed = set(), set(), set()
+          terminal = False
+          event = None
+          with urllib.request.urlopen(request, timeout=180) as response:
+              print("HTTP", response.status)
+              assert response.status == 200
+              assert response.headers.get("Access-Control-Allow-Origin") == origin
+              assert "text/event-stream" in response.headers.get("Content-Type", "")
+              for raw in response:
+                  line = raw.decode("utf-8").strip()
+                  if line.startswith("event:"):
+                      event = line[6:].strip()
+                  elif line.startswith("data:"):
+                      p = json.loads(line[5:].strip())
+                      lens = p.get("lens")
+                      if event == "pass_started":
+                          assert lens in expected and lens not in started
+                          started.add(lens)
+                      elif event == "pass_completed":
+                          assert lens in started and lens not in succeeded | failed
+                          result = p.get("result", {})
+                          assert result.get("lens") == lens
+                          assert isinstance(result.get("summary"), str) and result["summary"].strip()
+                          assert isinstance(result.get("flaws"), list) and result["flaws"]
+                          assert all(all(isinstance(f.get(k), str) and f[k].strip() for k in ("title", "description", "question")) and f.get("severity") in {"low", "medium", "high", "critical"} for f in result["flaws"])
+                          succeeded.add(lens)
+                          print(lens, "PASS", "flaws:", len(result["flaws"]))
+                      elif event == "error":
+                          assert lens in started and lens not in succeeded | failed
+                          failed.add(lens)
+                          reason = str(p.get("reason", ""))
+                          # Only print allowlisted diagnostic categories, never raw provider text.
+                          category = next((c for c in ("insufficient_quota", "invalid_api_key", "model_not_found", "rate_limit_exceeded", "RateLimitError", "AuthenticationError", "PermissionDeniedError", "BadRequestError", "APIConnectionError", "APITimeoutError", "InternalServerError", "validation") if c.lower() in reason.lower()), "other")
+                          print(lens, "FAIL", category)
+                      elif event == "done":
+                          terminal = True
+                          break
+          print("Started:", len(started), "Succeeded:", len(succeeded), "Failed:", len(failed), "Terminal:", terminal)
+          assert terminal and started == expected and succeeded == expected and not failed, "Live critique acceptance gate failed"
+          PY
