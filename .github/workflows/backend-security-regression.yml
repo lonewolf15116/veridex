@@ -24,8 +24,8 @@ jobs:
       - run: python -m pytest -q tests
 
   live-model:
-    # Explicit one-off validation of this PR revision, not a recurring paid job.
-    if: github.event.action == 'synchronize' && github.event.before == '4835e7f49e28dc1205c3b0a38b8da7f08cfd6b73' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository
+    # Explicit validation of this PR revision, including authorized retries.
+    if: github.event.action == 'synchronize' && github.event.before == '16fcc7136b76715a037459f5ff09f55dd8247e2d' && github.event.pull_request.head.repo.full_name == github.repository
     needs: backend
     runs-on: ubuntu-latest
     timeout-minutes: 8
