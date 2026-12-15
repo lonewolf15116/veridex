@@ -1,6 +1,6 @@
-export typeSeverity = "low" | "medium" | "high" | "critical";
+export type Severity = "low" | "medium" | "high" | "critical";
 
-export interfaceFlaw {
+export interface Flaw {
   title: string;
   severity: Severity;
   description: string;
@@ -8,19 +8,19 @@ export interfaceFlaw {
   gap?: string | null;
 }
 
-export interfaceCriticPassResult {
+export interface CriticPassResult {
   lens: string;
   summary: string;
   flaws: Flaw[];
 }
 
-export typeLensState =
+export type LensState =
   | { status: "idle" }
   | { status: "running" }
   | { status: "done"; result: CriticPassResult }
   | { status: "error"; reason: string };
 
-export typeLensId =
+export type LensId =
   | "pre_mortem"
   | "unit_economics"
   | "adversarial_competitor"
@@ -111,7 +111,7 @@ export function critiqueToPlainText(
   extras?: ExportExtras
 ): string | null {
   const outcome = summarizeCritique(lensStates, lenses);
-  if (!outcome.successful) return null;
+  if (!outcome.successful || outcome.settled !== outcome.total) return null;
   const lines: string[] = [extras ? "VERIDEX REFINED CRITIQUE" : "VERIDEX CRITIQUE", "═".repeat(60), ""];
   lines.push(outcome.exportLabel, "");
   for (const lens of lenses) {
@@ -152,7 +152,7 @@ export function critiqueToMarkdown(
   extras?: ExportExtras
 ): string | null {
   const outcome = summarizeCritique(lensStates, lenses);
-  if (!outcome.successful) return null;
+  if (!outcome.successful || outcome.settled !== outcome.total) return null;
   const lines: string[] = [extras ? "# Veridex Refined Critique" : "# Veridex Critique", ""];
   lines.push(outcome.exportLabel, "");
   for (const lens of lenses) {
