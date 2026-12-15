@@ -25,6 +25,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.llm.client import client
+from app.services.prompt_boundary import ModelPrompt
 
 
 # ---------- Schemas ----------
@@ -276,7 +277,7 @@ Each flaw object must ALSO include a "basis" field saying what the flaw rests on
 A flaw whose basis is "missing" cannot be "critical": rate it "high" at most, and say what to find out first."""
 
 
-def _build_prompt(lens: str, input_text: str, retry: bool = False, stage: str | None = None) -> str:
+def _build_prompt(lens: str, input_text: str, retry: bool = False, stage: str | None = None) -> ModelPrompt:
     if lens not in _LENS_PROMPTS:
         raise ValueError(f"Unknown lens: {lens}")
     lens_prompt = _LENS_PROMPTS[lens].format(focus_constraint=_LENS_FOCUS[lens])
@@ -288,13 +289,10 @@ def _build_prompt(lens: str, input_text: str, retry: bool = False, stage: str | 
         lens_prompt = f"{lens_prompt}\n{rules.format(stage_words=_STAGE_GUIDANCE[stage])}\n"
         output_contract = output_contract + _GAP_CONTRACT
     retry_nudge = _RETRY_NUDGE if retry else ""
-    return f"""{lens_prompt}
-
-{output_contract}{retry_nudge}
-
----- STRATEGY DOCUMENT ----
-{input_text.strip()}
----- END DOCUMENT ----"""
+    return ModelPrompt.build(
+        f"{lens_prompt}\n\n{output_contract}{retry_nudge}",
+        strategy_document=input_text.strip(),
+    )
 
 
 # ---------- Runner ----------
@@ -318,11 +316,14 @@ def _parse_provider_model(model: str) -> tuple[str, str]:
     return provider, model_id
 
 
-def _call_openai(model_id: str, prompt: str) -> str:
+def _call_openai(model_id: str, prompt: ModelPrompt) -> str:
     """Call OpenAI and return the raw text output. Raise on any API failure."""
     resp = client.responses.create(
         model=model_id,
-        input=prompt,
+        instructions=prompt.instructions,
+        input=[{"role": "user", "content": prompt.data}],
+        store=False,
+        max_output_tokens=8192,
     )
     text = getattr(resp, "output_text", None)
     if not text:
