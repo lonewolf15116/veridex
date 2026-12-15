@@ -157,7 +157,10 @@ export function critiqueToMarkdown(
   lines.push(outcome.exportLabel, "");
   for (const lens of lenses) {
     const state = lensStates[lens.id];
-    if (state.status !== "done") continue;
+    if (state.status !== "done") {
+      lines.push(`## ${lens.label}`, "Analysis unavailable.", "");
+      continue;
+    }
     const r = state.result;
     lines.push(`## ${lens.label}`);
     lines.push(`> ${r.summary}`);
