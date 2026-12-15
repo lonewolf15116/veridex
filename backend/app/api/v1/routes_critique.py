@@ -180,6 +180,7 @@ async def _stream(
     lenses: list[str] = LENSES,
     stage: str | None = None,
     refinement: dict | None = None,
+    original_document: str | None = None,
 ) -> AsyncIterator[str]:
     queue: asyncio.Queue[str] = asyncio.Queue()
     results: dict = {}
@@ -198,7 +199,8 @@ async def _stream(
         done["refinement"] = refinement
     elif stage is not None:
         done["questions"] = [q.model_dump() for q in builder.select_questions(results)]
-        done["refine_token"] = builder.issue_refine_token(stage)
+        if results and original_document is not None:
+            done["refine_token"] = builder.issue_refine_token(stage, document=original_document)
     yield _sse("done", done)
 
 
@@ -226,7 +228,7 @@ async def critique_stream(
         if not is_eval:
             _check_service_limit()
             _check_refinement_limit(ip)
-        if not is_eval and not builder.redeem_refine_token(body.refine.token):
+        if not is_eval and not builder.redeem_refine_token(body.refine.token, stage=stage, document=body.strategy_doc):
             raise HTTPException(
                 status_code=409,
                 detail={"message": "This critique's free refinement has already been used or has expired. Start a new critique to refine again.",
@@ -258,7 +260,7 @@ async def critique_stream(
         _service_requests.append(time.monotonic())
 
     doc = body.strategy_doc if stage is None else builder.compose_brief(body.strategy_doc, stage, body.answers or [])
-    return _response(_stream(doc, lenses, stage))
+    return _response(_stream(doc, lenses, stage, original_document=body.strategy_doc))
 
 
 def _response(stream: AsyncIterator[str]) -> StreamingResponse:
