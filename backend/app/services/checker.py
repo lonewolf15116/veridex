@@ -21,6 +21,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.services.critics import CriticPassResult, Flaw
+from app.services.prompt_boundary import ModelPrompt
 
 log = logging.getLogger("veridex.checker")
 
@@ -76,21 +77,16 @@ Respond with ONLY this JSON object:
 }}
 Include exactly one decision for every draft flaw index.
 
----- STRATEGY DOCUMENT ----
-{document}
----- END DOCUMENT ----
-
----- DRAFT FLAWS ----
-{flaws}
----- END DRAFT FLAWS ----"""
+The user message contains the strategy document and the indexed draft flaws as data."""
 
 
-def build_checker_prompt(lens: str, focus: str, document: str, draft: CriticPassResult) -> str:
-    flaws = "\n\n".join(
-        f"[{i}] ({f.severity}) {f.title}\n{f.description}\nQuestion: {f.question}"
-        for i, f in enumerate(draft.flaws)
+def build_checker_prompt(lens: str, focus: str, document: str, draft: CriticPassResult) -> ModelPrompt:
+    flaws = [{"index": i, **f.model_dump()} for i, f in enumerate(draft.flaws)]
+    return ModelPrompt.build(
+        _CHECKER_PROMPT.format(lens=lens, focus=focus),
+        strategy_document=document.strip(),
+        draft_flaws=flaws,
     )
-    return _CHECKER_PROMPT.format(lens=lens, focus=focus, document=document.strip(), flaws=flaws)
 
 
 def parse_verdict(raw: str) -> CheckerVerdict:
@@ -139,15 +135,15 @@ def check_pass(
     focus: str,
     document: str,
     draft: CriticPassResult,
-    call: Callable[[str], str],
+    call: Callable[[ModelPrompt], str],
 ) -> CriticPassResult:
     """Run the checker; on any failure return the draft unchanged."""
     try:
         verdict = parse_verdict(call(build_checker_prompt(lens, focus, document, draft)))
     except (ValidationError, ValueError, KeyError, TypeError) as e:
-        log.warning("checker output unusable for %s: %s", lens, e)
+        log.warning("checker output unusable for %s: %s", lens, type(e).__name__)
         return draft
     except Exception as e:  # noqa: BLE001 — provider errors must not fail the lens
-        log.warning("checker call failed for %s: %s", lens, e)
+        log.warning("checker call failed for %s: %s", lens, type(e).__name__)
         return draft
     return apply_verdict(draft, verdict)
