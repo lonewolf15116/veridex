@@ -57,7 +57,7 @@ jobs:
 
   live-smoke:
     # One-shot diagnostic: run only on the specific PR update, never on retries or future commits.
-    if: github.event.action == 'synchronize' && github.event.before == '9b44c997f88f8beb7b747066c19d5e13ef82bd5a' && github.run_attempt == 1
+    if: github.event.action == 'synchronize' && github.event.before == 'f83463a75457707d2225e833c77e09f95863a565' && github.run_attempt == 1
     needs: backend-connectivity
     runs-on: ubuntu-latest
     timeout-minutes: 5
