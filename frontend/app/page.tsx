@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
-import { critiqueToPlainText, critiqueToMarkdown, summarizeCritique, finishPending, CritiqueEvents, GAPS_NOTE } from "./critique-outcome";
-import type { Severity, LensState, LensId, CriticPassResult, LensDefinition, ExportExtras } from "./critique-outcome";
+import { critiqueToPlainText, critiqueToMarkdown, summarizeCritique, finishPending, CritiqueEvents } from "./critique-outcome";
+import type { Severity, Flaw, LensState, LensId, CriticPassResult, LensDefinition, ExportExtras } from "./critique-outcome";
 
 // ─────────────────────────────────────────────
 // Types
@@ -876,6 +876,7 @@ function CritiqueProduct() {
   const [lensStates, setLensStates] = useState<Record<LensId, LensState>>(idleStates);
   const [running, setRunning]     = useState(false);
   const [done, setDone]           = useState(false);
+  const [firstInterrupted, setFirstInterrupted] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [errorTitle, setErrorTitle]     = useState("Critique not started");
   const abortRef                  = useRef<AbortController | null>(null);
@@ -903,6 +904,7 @@ function CritiqueProduct() {
 
     setRunning(true);
     setDone(false);
+    setFirstInterrupted(false);
     setRequestError(null);
     setErrorTitle("Critique not started");
     for (const l of LENSES) updateLens(l.id, { status: "idle" });
@@ -936,6 +938,7 @@ function CritiqueProduct() {
       }
     });
     if (error) {
+      setFirstInterrupted(true);
       setErrorTitle("Critique interrupted or failed");
       setRequestError(error);
     }
@@ -1048,7 +1051,7 @@ function CritiqueProduct() {
       {anyResults && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Tag>{running ? "Running five lenses in parallel" : done ? `Critique ${originalOutcome.label.toLowerCase()}` : "Finishing…"}</Tag>
+            <Tag>{running ? "Running five lenses in parallel" : done ? firstInterrupted && originalOutcome.successful > 0 ? "Critique interrupted — results retained" : `Critique ${originalOutcome.label.toLowerCase()}` : "Finishing…"}</Tag>
             <p className="text-[11px] text-white/25 font-mono">{originalOutcome.successful}/{LENSES.length} succeeded · {completedCount}/{LENSES.length} finished</p>
           </div>
           <div className="h-px w-full bg-white/[0.06] rounded-full overflow-hidden">
@@ -1235,7 +1238,7 @@ function CritiqueProduct() {
         )}
 
         {/* Sharpen panel / free refinement used */}
-        {ideaRun && done && originalOutcome.successful > 0 && !requestError && questions.length > 0 && refinePhase === "none" && (
+        {ideaRun && done && originalOutcome.successful > 0 && !firstInterrupted && questions.length > 0 && refinePhase === "none" && (
           <SharpenPanel
             questions={questions}
             answers={answers}
