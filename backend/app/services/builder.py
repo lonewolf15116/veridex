@@ -219,14 +219,14 @@ def _unb64(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def issue_refine_token(stage: str, now: Optional[float] = None) -> str:
-    body = json.dumps({"id": secrets.token_hex(8), "stage": stage, "exp": int((now or time.time()) + REFINE_TTL_SECS)},
+def issue_refine_token(stage: str, now: Optional[float] = None, *, document: str | None = None) -> str:
+    body = json.dumps({"id": secrets.token_hex(8), "stage": stage, "doc": hashlib.sha256(document.encode()).hexdigest() if document is not None else None, "exp": int((now or time.time()) + REFINE_TTL_SECS)},
                       separators=(",", ":")).encode()
     sig = hmac.new(_secret, body, hashlib.sha256).digest()
     return f"{_b64(body)}.{_b64(sig)}"
 
 
-def redeem_refine_token(token: Optional[str], now: Optional[float] = None) -> bool:
+def redeem_refine_token(token: Optional[str], now: Optional[float] = None, *, stage: str | None = None, document: str | None = None) -> bool:
     """True exactly once per valid, unexpired token. Anything else returns False."""
     if not token or token.count(".") != 1:
         return False
@@ -240,6 +240,10 @@ def redeem_refine_token(token: Optional[str], now: Optional[float] = None) -> bo
         return False
     now = now or time.time()
     if claims.get("exp", 0) < now:
+        return False
+    if stage is not None and claims.get("stage") != stage:
+        return False
+    if document is not None and claims.get("doc") != hashlib.sha256(document.encode()).hexdigest():
         return False
     with _used_lock:
         for k in [k for k, exp in _used.items() if exp < now]:
