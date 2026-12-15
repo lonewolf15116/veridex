@@ -31,12 +31,12 @@ STUB_GAPS = {
 def _stub(calls):
     def fake(model_id, prompt):
         calls.append(prompt)
-        if prompt.startswith("You are the CHECKER"):  # evidence_audit checker: keep everything
-            n = prompt.count("\nQuestion: ")
+        if "You are the CHECKER" in prompt.instructions:  # evidence_audit checker: keep everything
+            n = len(json.loads(prompt.data)["draft_flaws"])
             return json.dumps({"strength": "Weak", "summary": "Evidence base: Weak. x",
                                "decisions": [{"index": i, "action": "keep"} for i in range(n)]})
-        lens = prompt.split('"lens": "')[1].split('"')[0]
-        idea_mode = '"gap" field' in prompt
+        lens = prompt.instructions.split('"lens": "')[1].split('"')[0]
+        idea_mode = '"gap" field' in prompt.instructions
         flaws = []
         for i, (sev, gap) in enumerate(STUB_GAPS[lens]):
             f = {"title": f"{lens}-{i}", "severity": sev, "description": "d", "question": "q"}
@@ -52,6 +52,8 @@ def calls(monkeypatch):
     out = []
     monkeypatch.setattr(critics, "_call_openai", _stub(out))
     routes_critique._ip_buckets.clear()
+    routes_critique._refine_buckets.clear()
+    routes_critique._service_requests.clear()
     return out
 
 
@@ -68,14 +70,14 @@ def _done(r):
 
 
 def _lens_prompts(calls):
-    return [p for p in calls if not p.startswith("You are the CHECKER")]
+    return [p for p in calls if "You are the CHECKER" not in p.instructions]
 
 
 # ── Compatibility: paste-a-plan unchanged ─────────────────────────────────────
 
 def test_plain_prompt_has_no_idea_mode_text():
     for lens in builder.LENS_ORDER:
-        p = critics._build_prompt(lens, "doc")
+        p = critics._build_prompt(lens, "doc").instructions
         assert '"gap"' not in p and "IDEA-STAGE" not in p and "STAGE NOTE" not in p
 
 
@@ -92,8 +94,8 @@ def test_plain_critique_unchanged(calls):
 # ── Idea mode ─────────────────────────────────────────────────────────────────
 
 def test_stage_prompts():
-    early = critics._build_prompt("pre_mortem", "doc", stage="idea")
-    late = critics._build_prompt("pre_mortem", "doc", stage="established")
+    early = critics._build_prompt("pre_mortem", "doc", stage="idea").instructions
+    late = critics._build_prompt("pre_mortem", "doc", stage="established").instructions
     assert "IDEA-STAGE MODE" in early and '"gap" field' in early and "Do NOT invent specifics" in early
     assert "STAGE NOTE" in late and '"gap" field' in late
     with pytest.raises(ValueError):
@@ -117,7 +119,7 @@ def test_idea_critique_returns_questions_and_token(calls):
     assert {p["lens"] for p in q0["prompted_by"]} == {"pre_mortem", "evidence_audit"}
     assert all(q["gap"] in GAPS for q in done["questions"])
     # the brief carries the declared stage
-    assert all("Stage: Idea (declared by the founder)" in p for p in _lens_prompts(calls))
+    assert all("Stage: Idea (declared by the founder)" in json.loads(p.data)["strategy_document"] for p in _lens_prompts(calls))
 
 
 def test_question_selection_deterministic_and_order_independent():
@@ -141,8 +143,8 @@ def test_catch_all_only_when_specific_gaps_run_out():
 
 
 def test_idea_rules_forbid_critical_for_merely_unstated():
-    assert "never \"critical\" at this stage" in critics._build_prompt("unit_economics", "doc", stage="idea")
-    assert "never \"critical\" at this stage" not in critics._build_prompt("unit_economics", "doc", stage="established")
+    assert "never \"critical\" at this stage" in critics._build_prompt("unit_economics", "doc", stage="idea").instructions
+    assert "never \"critical\" at this stage" not in critics._build_prompt("unit_economics", "doc", stage="established").instructions
 
 
 def test_every_gap_maps_to_exactly_one_question():
@@ -197,7 +199,7 @@ def test_refinement_runs_only_informed_lenses(calls):
     assert evs[-1] == ("done", {"refinement": {"lenses": ["pre_mortem", "adversarial_competitor"],
                                                "gaps_filled": ["alternatives"], "gaps_skipped": ["pricing"]}})
     assert "refine_token" not in evs[-1][1] and "questions" not in evs[-1][1]  # one refinement per critique
-    assert all("Upwork and word of mouth" in p for p in _lens_prompts(calls))
+    assert all("Upwork and word of mouth" in json.loads(p.data)["strategy_document"] for p in _lens_prompts(calls))
 
 
 def test_refinement_is_single_use_and_refused_not_charged(calls):
@@ -243,4 +245,4 @@ def test_full_form_answers_up_front_runs_all_five(calls):
     r = TestClient(app).post("/api/v1/critique/stream", json={"strategy_doc": IDEA, "stage": "building",
                                                                "answers": [{"gap": "buyer", "text": "Plant managers"}]})
     assert sum(1 for e, _ in _events(r.text) if e == "pass_completed") == 5
-    assert all("Plant managers" in p for p in _lens_prompts(calls))
+    assert all("Plant managers" in json.loads(p.data)["strategy_document"] for p in _lens_prompts(calls))
