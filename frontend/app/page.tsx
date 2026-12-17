@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import { PremiumLanding, PremiumFooter } from "./premium-landing";
 
 // ─────────────────────────────────────────────
 // Types
@@ -270,11 +271,10 @@ function LensPanel({ lens, state }: { lens: typeof LENSES[number]; state: LensSt
         : isError   ? "border-red-500/20 bg-[#0f0f0f]"
         : "border-white/[0.06] bg-[#0c0c0c]"
       }`}
-      onClick={() => isDone && setOpen(o => !o)}
     >
       {/* Header row */}
-      <div className="flex items-center justify-between px-6 py-5">
-        <div className="flex items-center gap-4">
+      <button type="button" disabled={!isDone} aria-expanded={isDone ? open : undefined} onClick={() => setOpen(o => !o)} className="v-lens-header w-full text-left flex items-center justify-between px-6 py-5">
+        <div className="v-lens-meta flex items-center gap-4">
           <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white/[0.04] border border-white/[0.07] shrink-0">
             {isRunning ? <span className="w-1.5 h-1.5 rounded-full bg-white/50 animate-pulse" />
               : isDone   ? <span className="w-1.5 h-1.5 rounded-full bg-white/60" />
@@ -304,7 +304,7 @@ function LensPanel({ lens, state }: { lens: typeof LENSES[number]; state: LensSt
             </>
           )}
         </div>
-      </div>
+      </button>
 
       {/* Expanded */}
       {isDone && open && (
@@ -334,254 +334,6 @@ function LensPanel({ lens, state }: { lens: typeof LENSES[number]; state: LensSt
         </>
       )}
     </div>
-  );
-}
-
-// ─────────────────────────────────────────────
-// Landing sections
-// ─────────────────────────────────────────────
-
-function Hero({ onTry }: { onTry: () => void }) {
-  return (
-    <section className="pt-20 pb-24 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6 space-y-8">
-        {/* Badge */}
-        <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
-          <span className="h-1 w-1 rounded-full bg-white/40" />
-          <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">Veridex · veridex.fyi</span>
-        </div>
-
-        {/* Headline */}
-        <div className="space-y-4">
-          <h1 className="text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white max-w-xl">
-            Before you present your strategy, break it.
-          </h1>
-          <p className="text-[14px] text-white/45 leading-relaxed max-w-lg">
-            Veridex stress-tests your thinking — exposing blind spots, weak logic, and execution risks in minutes. Five independent AI critics. No flattery. Works on a full plan or a two-line idea.
-          </p>
-        </div>
-
-        {/* CTAs */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={onTry}
-            className="rounded-xl bg-white px-6 py-3 text-[13px] font-semibold text-black hover:opacity-90 active:scale-[0.98] transition-all"
-          >
-            Try Veridex free
-          </button>
-          <a
-            href="#how-it-works"
-            className="rounded-xl border border-white/10 px-6 py-3 text-[13px] font-semibold text-white/60 hover:text-white hover:border-white/20 transition-all"
-          >
-            See how it works
-          </a>
-        </div>
-
-        {/* Social proof strip */}
-        <p className="text-[11px] text-white/20 font-medium">
-          No account required · Runs in ~30 seconds · Your document is sent to OpenAI for analysis and is not stored on our servers.
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function ProblemSection() {
-  const items = [
-    "Hidden assumptions go unchecked until it's too late",
-    "Weak logic survives internal reviews — nobody wants to be the critic",
-    "No one plays the role of a truly adversarial reviewer",
-    "AI tools generate ideas and validate them — they don't challenge them",
-  ];
-  return (
-    <section className="py-20 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6">
-        <Tag>The problem</Tag>
-        <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white max-w-lg">
-          Most strategies don't fail because they're bad. They fail because they're untested.
-        </h2>
-        <div className="mt-8 grid gap-3">
-          {items.map((item, i) => (
-            <div key={i} className="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-5 py-4">
-              <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-white/20" />
-              <p className="text-[13px] text-white/55 leading-relaxed">{item}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function HowItWorks() {
-  const steps = [
-    { n: "01", title: "Paste your plan — or just an idea", body: "Drop in a strategy doc, pitch, or plan. Only have an idea? Two sentences and your stage are enough — Veridex asks for what's missing." },
-    { n: "02", title: "Five critics analyze in parallel", body: "Pre-Mortem, Unit Economics, Adversarial Competitor, Execution Risk, and Evidence Audit all run simultaneously in ~30 seconds." },
-    { n: "03", title: "Get a structured critique", body: "Each lens returns a summary, ranked flaws by severity, and the sharpest question you need to answer next." },
-  ];
-  return (
-    <section id="how-it-works" className="py-20 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6">
-        <Tag>How it works</Tag>
-        <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white">
-          Veridex acts as your strategy red-team.
-        </h2>
-        <div className="mt-10 grid gap-4">
-          {steps.map((s) => (
-            <div key={s.n} className="flex gap-6 rounded-2xl border border-white/[0.06] bg-[#111] px-6 py-5">
-              <span className="text-[28px] font-bold text-white/[0.07] leading-none shrink-0 font-mono">{s.n}</span>
-              <div>
-                <p className="font-semibold text-[14px] text-white/85">{s.title}</p>
-                <p className="mt-1 text-[12px] text-white/40 leading-relaxed">{s.body}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function LensPreview() {
-  // Excerpts from a real Veridex run on demos/04-cascade-spider.md (a crypto trading-bot strategy).
-  const lenses = [
-    {
-      tag: "LENS 01", label: "Pre-Mortem", severity: "critical" as Severity,
-      summary: "The plan rests on a narrow causal chain: a 3σ up-move plus falling open interest means forced liquidations, which means a short-lived spike that can be sold into. That causal link proved fragile.",
-      flaw: "Core causation assumption: OI drop + price spike ⇒ reliable mean reversion", question: "Can you show with labelled, out-of-sample events that this setup predicts a high-probability retrace, and quantify when it fails?",
-    },
-    {
-      tag: "LENS 02", label: "Unit Economics", severity: "critical" as Severity,
-      summary: "The document gives projected MRR and a $49/month price but no unit-economics backing: no per-user serving costs, CAC, churn, LTV or payback model.",
-      flaw: "No per-user cost breakdown (compute, storage, messaging, support)", question: "What are total monthly infrastructure costs at 500 and at 5,000 subscribers?",
-    },
-    {
-      tag: "LENS 03", label: "Adversarial Competitor", severity: "critical" as Severity,
-      summary: "The edge is a simple rule on public data, with no proprietary data and no distribution moat. An incumbent can replicate and bundle it cheaply.",
-      flaw: "Core edge is trivial to replicate or neutralize", question: "What do you own that prevents an exchange or large platform from shipping an identical signal for free?",
-    },
-    {
-      tag: "LENS 04", label: "Execution Risk", severity: "critical" as Severity,
-      summary: "The plan understates the operational work of running a live, leveraged, multi-asset bot. One small server and one operator is a single point of failure.",
-      flaw: "Single server + single operator = catastrophic failure point", question: "What redundancy, monitoring and emergency actions will you have before going live, so one failure can't leave positions uncontrolled?",
-    },
-    {
-      tag: "LENS 05", label: "Evidence Audit", severity: "critical" as Severity,
-      summary: "The test period strongly beats training (Sharpe 3.18 vs 1.46). That is a classic sign of leakage, not robustness. The 5-minute open-interest series may not have been available when the strategy acts on it.",
-      flaw: "Possible look-ahead from open-interest timing", question: "Re-run with every 5-minute open-interest input lagged by one full bar. Do the +52.9% and Sharpe 3.18 survive?",
-    },
-  ];
-
-  return (
-    <section className="py-20 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6">
-        <Tag>Example output</Tag>
-        <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white max-w-lg">
-          This is what a real critique looks like.
-        </h2>
-        <p className="mt-2 text-[13px] text-white/35">Excerpts from actual output on a crypto trading-bot strategy with a +52.9% backtest.</p>
-        <p className="mt-3 text-[13px] text-white/55 leading-relaxed max-w-xl">Lens 05 asked the question that mattered: the bot&apos;s open-interest data was stamped about five minutes early, so the backtest was reading the future. With that fixed, the test return fell to −1.6%.</p>
-
-        <div className="mt-8 space-y-3">
-          {lenses.map((l) => {
-            const s = SEV[l.severity];
-            return (
-              <div key={l.tag} className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-                <div className="flex items-center gap-4 px-6 py-4 border-b border-white/[0.06]">
-                  <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-white/[0.04] border border-white/[0.07] shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-white/60" />
-                  </div>
-                  <div>
-                    <Tag>{l.tag}</Tag>
-                    <p className="text-[14px] font-semibold text-white/85 mt-0.5">{l.label}</p>
-                  </div>
-                  <span className={`ml-auto rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${s.badge}`}>
-                    {l.severity}
-                  </span>
-                </div>
-                <div className="px-6 py-4 space-y-3">
-                  <p className="text-[12px] text-white/45 leading-relaxed">{l.summary}</p>
-                  <div className={`rounded-xl border ${s.border} ${s.qbg} px-4 py-3`}>
-                    <p className="text-[11px] font-semibold text-white/60 mb-1">{l.flaw}</p>
-                    <p className="text-[11px] text-white/40 leading-relaxed">
-                      <span className="text-white/20 mr-1">→</span>{l.question}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function DiffTable() {
-  const rows = [
-    { label: "Generates ideas",       them: true,  us: false },
-    { label: "Challenges assumptions",them: false, us: true  },
-    { label: "Agrees with your prompt",them: true, us: false },
-    { label: "Finds structural flaws", them: false, us: true },
-    { label: "Surface-level responses",them: true, us: false },
-    { label: "Ranked, structured critique",them: false, us: true },
-    { label: "General-purpose",       them: true,  us: false },
-    { label: "Strategy-specific lenses",them: false,us: true },
-  ];
-
-  return (
-    <section className="py-20 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6">
-        <Tag>Differentiation</Tag>
-        <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white">
-          Built to challenge, not just generate.
-        </h2>
-        <p className="mt-2 text-[13px] text-white/35 max-w-md">
-          ChatGPT will help you refine your strategy. Veridex will tell you where it breaks.
-        </p>
-
-        <div className="mt-8 rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-          {/* Table header */}
-          <div className="grid grid-cols-3 border-b border-white/[0.06] px-5 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-white/20 col-span-1" />
-            <p className="text-[11px] font-bold uppercase tracking-widest text-white/20 text-center">Typical AI</p>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-white/60 text-center">Veridex</p>
-          </div>
-          {rows.map((row, i) => (
-            <div
-              key={i}
-              className={`grid grid-cols-3 items-center px-5 py-3.5 ${i < rows.length - 1 ? "border-b border-white/[0.04]" : ""}`}
-            >
-              <p className="text-[12px] text-white/50 col-span-1">{row.label}</p>
-              <p className="text-center text-[13px]">{row.them ? <span className="text-white/20">✓</span> : <span className="text-white/[0.12]">—</span>}</p>
-              <p className="text-center text-[13px]">{row.us   ? <span className="text-white/80">✓</span> : <span className="text-white/[0.12]">—</span>}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function CtaBanner({ onTry }: { onTry: () => void }) {
-  return (
-    <section className="py-20 border-b border-white/[0.06]">
-      <div className="mx-auto max-w-3xl px-6 text-center space-y-6">
-        <h2 className="text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white">
-          Run your first critique.
-        </h2>
-        <p className="text-[14px] text-white/35 max-w-sm mx-auto leading-relaxed">
-          No account. No setup. Paste a plan or a two-line idea and get five independent critiques in about 30 seconds.
-        </p>
-        <button
-          onClick={onTry}
-          className="rounded-xl bg-white px-8 py-3.5 text-[13px] font-semibold text-black hover:opacity-90 active:scale-[0.98] transition-all"
-        >
-          Try Veridex free
-        </button>
-        <p className="text-[11px] text-white/20">Your document is sent to OpenAI for analysis and not stored by Veridex.</p>
-      </div>
-    </section>
   );
 }
 
@@ -1168,12 +920,13 @@ function CritiqueProduct() {
         <div>
           <Tag>Run a critique</Tag>
           <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-tight tracking-[-0.02em] text-white">
-            Paste your plan or your idea. Get five critics.
+            Put your strategy to the test.
           </h2>
         </div>
 
         {/* Input card */}
         <div className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
+          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/45">Submitted text is sent to OpenAI for analysis and is not stored on Veridex servers. Avoid sharing confidential information.</p>
           {/* Mode switch */}
           <div className="px-6 pt-5">
             <div role="group" aria-label="Input mode" className="inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
@@ -1209,6 +962,7 @@ function CritiqueProduct() {
           </div>
           <div className="px-6 py-5">
             <textarea
+              aria-label={mode === "plan" ? "Strategy document" : "Your idea"}
               value={doc}
               onChange={e => setDoc(e.target.value.slice(0, 10000))}
               maxLength={10000}
@@ -1356,43 +1110,20 @@ function CritiqueProduct() {
   );
 }
 
-// ─────────────────────────────────────────────
-// Footer
-// ─────────────────────────────────────────────
-
-function Footer() {
-  return (
-    <footer className="border-t border-white/[0.06] py-8">
-      <div className="mx-auto max-w-3xl px-6 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="h-1 w-1 rounded-full bg-white/30" />
-          <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/25">Veridex</span>
-        </div>
-        <p className="text-[11px] text-white/20">veridex.fyi</p>
-      </div>
-    </footer>
-  );
-}
-
-// ─────────────────────────────────────────────
 // Page
-// ─────────────────────────────────────────────
-
 export default function Page() {
   function scrollToProduct() {
-    document.getElementById("product")?.scrollIntoView({ behavior: "smooth" });
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("product")?.scrollIntoView({ behavior: reduced ? "auto" : "smooth" });
   }
 
   return (
-    <main className="min-h-screen text-white" style={{ background: "#0a0a0a", fontFamily: "var(--font-geist-sans)" }}>
-      <Hero onTry={scrollToProduct} />
-      <ProblemSection />
-      <HowItWorks />
-      <LensPreview />
-      <DiffTable />
-      <CtaBanner onTry={scrollToProduct} />
-      <CritiqueProduct />
-      <Footer />
+    <main className="v-page min-h-screen">
+      <PremiumLanding onTry={scrollToProduct} />
+      <div className="v-workspace text-white">
+        <CritiqueProduct />
+      </div>
+      <PremiumFooter />
     </main>
   );
 }
