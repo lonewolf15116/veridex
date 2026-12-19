@@ -26,6 +26,7 @@ Rate limiting: 5 critiques per IP per hour, in-memory, resets on process restart
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -46,6 +47,8 @@ from app.services.critics import (
 )
 
 
+# Keep provider concurrency bounded even while disconnected requests finish.
+_provider_pool = ThreadPoolExecutor(max_workers=10)
 router = APIRouter()
 log = logging.getLogger("veridex.critique")
 
@@ -150,7 +153,7 @@ class CritiqueRequest(BaseModel):
 def _is_eval(token: str | None) -> bool:
     """True when the request carries the EVAL_TOKEN configured on the server."""
     expected = os.getenv("EVAL_TOKEN", "")
-    return bool(expected) and bool(token) and secrets.compare_digest(token, expected)
+    return bool(expected) and bool(token) and secrets.compare_digest(token.encode(), expected.encode())
 
 
 # ── SSE helpers ───────────────────────────────────────────────────────────────
@@ -162,7 +165,9 @@ def _sse(event: str, data: dict) -> str:
 async def _run_one(lens: str, strategy_doc: str, queue: asyncio.Queue, stage: str | None, results: dict) -> None:
     await queue.put(_sse("pass_started", {"lens": lens}))
     try:
-        result = await asyncio.to_thread(run_critic_pass, lens, strategy_doc, stage=stage)
+        result = await asyncio.get_running_loop().run_in_executor(
+            _provider_pool, lambda: run_critic_pass(lens, strategy_doc, stage=stage)
+        )
         results[lens] = result
         await queue.put(
             _sse("pass_completed", {"lens": lens, "result": result.model_dump(exclude_none=stage is None)})
@@ -187,10 +192,16 @@ async def _stream(
     tasks = [asyncio.create_task(_run_one(lens, strategy_doc, queue, stage, results)) for lens in lenses]
 
     total_events = len(tasks) * 2  # each task: pass_started + pass_completed/error
-    for _ in range(total_events):
-        yield await queue.get()
-
-    await asyncio.gather(*tasks, return_exceptions=True)
+    try:
+        async with asyncio.timeout(105):
+            for _ in range(total_events):
+                yield await queue.get()
+    except TimeoutError:
+        return  # No done marker: clients must treat this as interrupted.
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     done: dict = {}
     if refinement is not None:
@@ -268,7 +279,7 @@ def _response(stream: AsyncIterator[str]) -> StreamingResponse:
         stream,
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },

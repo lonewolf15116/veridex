@@ -124,5 +124,5 @@ export function PremiumLanding({ onTry }: { onTry: () => void }) {
 }
 
 export function PremiumFooter() {
-  return <footer className="v-footer"><div className="v-wrap v-footer-inner"><Logo /><p>Strategy critique, not a substitute for judgment.</p><a href="#top">Back to top ↑</a></div><div className="v-wrap v-footer-bottom"><span>Veridex · veridex.fyi</span><span>Submitted text is sent to OpenAI for analysis and is not stored on Veridex servers.</span></div></footer>;
+  return <footer className="v-footer"><div className="v-wrap v-footer-inner"><Logo /><p>Strategy critique, not a substitute for judgment.</p><a href="#top">Back to top ↑</a></div><div className="v-wrap v-footer-bottom"><span>Veridex · veridex.fyi</span><span>Veridex sends your text to OpenAI for analysis. OpenAI may retain content for abuse monitoring.</span></div></footer>;
 }

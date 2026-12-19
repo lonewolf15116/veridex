@@ -416,7 +416,8 @@ async function describeRequestError(res: Response, isRefine = false): Promise<st
     const d = (detail ?? {}) as { limit?: number; retry_after_seconds?: number };
     const header = Number(res.headers.get("Retry-After"));
     const secs = d.retry_after_seconds ?? (Number.isFinite(header) && header > 0 ? header : null);
-    const limit = d.limit ?? 5;
+    if (!d.limit) return "The service is busy or a request limit was reached. Please try again later.";
+    const limit = d.limit;
     const wait = secs == null
       ? "later"
       : secs < 90 ? "in about a minute" : `in about ${Math.ceil(secs / 60)} minutes`;
@@ -442,14 +443,17 @@ async function streamCritique(
   signal: AbortSignal,
   onEvent: (event: string, payload: SsePayload) => void,
 ): Promise<{ error: string | null; status: number | null }> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "https://veridex-backend-n0nf.onrender.com" : "http://127.0.0.1:8000");
   const isRefine = "refine" in body;
   try {
     const res = await fetch(`${apiUrl}/api/v1/critique/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
     });
 
     if (!res.ok || !res.body) {
@@ -459,6 +463,7 @@ async function streamCritique(
     const reader  = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let finished = false;
 
     while (true) {
       const { done: streamDone, value } = await reader.read();
@@ -479,13 +484,15 @@ async function streamCritique(
 
         let payload: SsePayload;
         try { payload = JSON.parse(data) as SsePayload; } catch { continue; }
+        if (event === "done") finished = true;
         onEvent(event, payload);
       }
     }
+    if (!finished) return { error: "The connection closed before the review finished. Please try again.", status: res.status };
     return { error: null, status: res.status };
   } catch (err: unknown) {
     if (err instanceof Error && err.name === "AbortError") return { error: null, status: null };
-    console.error("Stream error:", err);
+
     return {
       error: "Couldn't reach the Veridex server. It may be waking up after being idle. Wait a minute and try again.",
       status: null,
@@ -882,7 +889,7 @@ function CritiqueProduct() {
   const refinedIds       = refinement?.lenses ?? refinedActive.map(l => l.id as string);
   const notRerun         = LENSES.filter(l => !refinedIds.includes(l.id));
   const showRefined      = (refinePhase === "running" || refinePhase === "done") && gapsRecord !== null;
-  const refinedExportable = refinePhase === "done" && refinedCompleted > 0 && gapsRecord !== null;
+  const refinedExportable = refinePhase === "done" && refinedActive.some(l => refinedStates[l.id].status === "done") && gapsRecord !== null;
 
   const firstCritique = (
     <>
@@ -890,7 +897,7 @@ function CritiqueProduct() {
       {anyResults && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Tag>{running ? "Running five lenses in parallel" : done ? "Critique complete" : "Finishing…"}</Tag>
+            <Tag>{running ? "Running five lenses in parallel" : done ? (LENSES.every(l => lensStates[l.id].status === "done") ? "Critique complete" : "Critique incomplete") : "Critique interrupted"}</Tag>
             <p className="text-[11px] text-white/25 font-mono">{completedCount}&nbsp;/&nbsp;{LENSES.length}</p>
           </div>
           <div className="h-px w-full bg-white/[0.06] rounded-full overflow-hidden">
@@ -926,7 +933,7 @@ function CritiqueProduct() {
 
         {/* Input card */}
         <div className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/45">Submitted text is sent to OpenAI for analysis and is not stored on Veridex servers. Avoid sharing confidential information.</p>
+          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/45">Veridex sends your text to OpenAI for analysis. OpenAI may retain content for abuse monitoring. Avoid sharing confidential information.</p>
           {/* Mode switch */}
           <div className="px-6 pt-5">
             <div role="group" aria-label="Input mode" className="inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
@@ -1024,7 +1031,7 @@ function CritiqueProduct() {
             <h3 className="text-[20px] font-semibold tracking-[-0.01em] text-white">Refined critique</h3>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Tag>{refinePhase === "running" ? "Re-running the lenses your answers affect" : "Refinement complete"}</Tag>
+                <Tag>{refinePhase === "running" ? "Re-running the lenses your answers affect" : refinement && refinedActive.every(l => refinedStates[l.id].status === "done") ? "Refinement complete" : "Refinement incomplete"}</Tag>
                 <p className="text-[11px] text-white/25 font-mono">{refinedCompleted}&nbsp;/&nbsp;{refinedTotal}</p>
               </div>
               <div className="h-px w-full bg-white/[0.06] rounded-full overflow-hidden">
@@ -1101,7 +1108,7 @@ function CritiqueProduct() {
             }}
           />
         ) : (
-          done && completedCount > 0 && refinePhase !== "running" && (
+          done && LENSES.some(l => lensStates[l.id].status === "done") && refinePhase !== "running" && (
             <ExportBar lensStates={lensStates} />
           )
         )}
