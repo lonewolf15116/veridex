@@ -18,9 +18,9 @@ const sections = [
    "Vercel hosts the website. Render hosts the API. They may process IP addresses, browser details, request paths, times and status codes to deliver and protect the service. Hosting logs are separate from the critique and follow each provider’s configured retention periods. The app sets no advertising or analytics cookies.",
    "The API uses IP addresses and timestamps for hourly limits. A signed refinement token includes a document fingerprint and expires after 24 hours. Used token IDs and expiry times are held in memory to prevent reuse. Expired entries are cleared on later checks or when the process restarts."],
   ["Why can Veridex use personal data?",
-   "We rely on legitimate interests to provide the review you request, prevent abuse and keep the service reliable. You can object to this processing. We use information in privacy correspondence to meet our legal obligations and keep it only as needed to handle the request and demonstrate compliance."],
+   "We rely on legitimate interests to provide the review you request, prevent abuse and keep the service reliable. You can object to this processing. Namecheap forwards privacy emails to a Gmail inbox operated by the controller. Your sender address, message and any attachments pass through these services. We use information in privacy correspondence to meet our legal obligations and keep it only as needed to handle the request and demonstrate compliance."],
   ["Where is data processed?",
-   "Our providers may process information outside the UK, including in the United States. Contact us for details of the applicable international transfer safeguards and how to obtain a copy."],
+   "Our API runs on Render in Oregon, United States. When you submit a plan or refinement, its contents are processed there. Other providers may also process data outside the UK. Contact us for details of the applicable international transfer safeguards and how to obtain a copy."],
   ["What rights do I have?",
    "Depending on your circumstances, you can ask to access, correct, delete or restrict your data, object to processing or request portability where applicable. Give an approximate date and time and describe your request. Please avoid sending the original plan. Without an account or saved history, we may be unable to identify a particular submission."],
 ];
