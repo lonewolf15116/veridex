@@ -51,3 +51,14 @@ Record dated decisions privately. Verify plan-specific log retention, telemetry 
 - https://render.com/dpa
 - https://vercel.com/legal/dpa
 - https://openai.com/policies/data-processing-addendum/
+
+## Private browser integration
+
+Run from the repository root in an isolated development checkout. Install backend requirements, pytest and httpx in a virtual environment. Install Playwright and Chromium for the browser test. Use a temporary self-signed localhost certificate and key outside the repository. Never deploy this build or the QA server.
+
+1. In frontend, run npm ci and build with NEXT_PUBLIC_API_URL=https://localhost:8443. Start Next on 127.0.0.1 port 3178.
+2. Run python qa/private_backend.py KEY_PATH CERT_PATH. This starts a loopback API with synthetic model calls, test credentials and a localhost origin.
+3. Run python qa/private_browser.py. CHROMIUM_PATH optionally selects a local Chromium. The browser accepts the test certificate in an isolated context and blocks external requests. Check both modes, refinement, Markdown export, cancel and clear, storage and request counts.
+4. Stop both processes, remove temporary certificate material and rebuild normally before release. This does not validate provider accuracy, production certificates, deployment settings or provider logs.
+
+Counter identifiers are process-local pseudonyms. Infrastructure can still see addresses. Keep ASGI lifespan enabled for minute-by-minute housekeeping. Retain shared, expiring quotas as a prerequisite for horizontal scaling.

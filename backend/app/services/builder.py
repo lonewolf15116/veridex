@@ -211,6 +211,13 @@ _used: dict[str, float] = {}
 _used_lock = threading.Lock()
 
 
+def purge_expired_tokens() -> None:
+    now = time.time()
+    with _used_lock:
+        for key in [key for key, expiry in _used.items() if expiry < now]:
+            del _used[key]
+
+
 def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 

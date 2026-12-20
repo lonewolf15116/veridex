@@ -1,5 +1,6 @@
 import asyncio
 import os
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -7,9 +8,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 
-from app.api.v1.routes_critique import router as critique_router
+from app.api.v1.routes_critique import purge_expired, router as critique_router
 
-app = FastAPI(title="Veridex", docs_url=None, redoc_url=None, openapi_url=None)
+async def _maintenance():
+    while True:
+        await asyncio.sleep(60)
+        purge_expired()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(_maintenance())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(lifespan=lifespan, title="Veridex", docs_url=None, redoc_url=None, openapi_url=None)
 ALLOWED_ORIGINS = ["https://veridex.fyi", "https://www.veridex.fyi"]
 # Preview access requires explicit opt-in, independent of old smoke-test settings.
 if os.getenv("VERIDEX_ALLOW_EXTRA_ORIGINS") == "1":

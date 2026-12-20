@@ -16,7 +16,7 @@ const sections = [
    "Clear this review removes the draft, answers and results from the current page. It cannot recall requests, erase provider logs or remove copies from your clipboard or downloads. We do not use your submissions to build a decision history or train a Veridex model."],
   ["What technical information is used?",
    "Vercel hosts the website. Render hosts the API. They may process IP addresses, browser details, request paths, times and status codes to deliver and protect the service. Hosting logs are separate from critique history. Their availability depends on the hosting plan, log type and security investigations. The app sets no advertising or analytics cookies.",
-   "The API uses IP addresses and timestamps for hourly limits. A signed refinement token includes a document fingerprint and expires after 24 hours. Used token IDs and expiry times are held in memory to prevent reuse. Expired entries are cleared on later checks or when the process restarts."],
+   "For hourly limits, the API converts your IP address into a temporary identifier using a secret that changes on restart. The counters keep this identifier and request times. Hosting providers may still log IP addresses. A signed refinement token includes a document fingerprint and expires after 24 hours. Used token IDs and expiry times are held in memory to prevent reuse. The server checks for expired counters and token IDs every minute while running. Restarting clears these records."],
   ["Why can Veridex use personal data?",
    "We rely on our legitimate interests to provide the review you request, prevent abuse and keep the service reliable. You can object to this processing. Email us to explain how it affects you."],
   ["How are privacy emails handled?",

@@ -29,6 +29,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import hmac
 import os
 import secrets
 import time
@@ -55,7 +56,7 @@ log = logging.getLogger("veridex.critique")
 LENSES = ["pre_mortem", "unit_economics", "adversarial_competitor", "execution_risk", "evidence_audit"]
 
 # ── Rate limiter ──────────────────────────────────────────────────────────────
-# Simple in-memory per-IP bucket. Each entry is a list of timestamps (floats).
+# Process-local pseudonyms avoid retaining raw network addresses in the counters.
 # We keep only timestamps within the last WINDOW_SECONDS on each check.
 
 RATE_LIMIT   = 5          # max requests per window
@@ -65,6 +66,27 @@ _ip_buckets: dict[str, list[float]] = defaultdict(list)
 _refine_buckets: dict[str, list[float]] = defaultdict(list)
 _service_requests: deque[float] = deque()
 SERVICE_RATE_LIMIT = max(1, int(os.getenv("VERIDEX_HOURLY_REQUEST_LIMIT", "60")))
+
+
+_counter_key = secrets.token_bytes(32)
+
+
+def _counter_id(address: str) -> str:
+    return hmac.digest(_counter_key, address.encode(), "sha256").hex()
+
+
+def purge_expired() -> None:
+    cutoff = time.monotonic() - WINDOW_SECS
+    for buckets in (_ip_buckets, _refine_buckets):
+        for key in list(buckets):
+            active = [t for t in buckets[key] if t > cutoff]
+            if active:
+                buckets[key] = active
+            else:
+                del buckets[key]
+    while _service_requests and _service_requests[0] <= cutoff:
+        _service_requests.popleft()
+    builder.purge_expired_tokens()
 
 
 def _check_service_limit() -> None:
@@ -81,7 +103,7 @@ def _check_refinement_limit(ip: str, consume: bool = False) -> None:
     for key in list(_refine_buckets):
         if not any(t > now - WINDOW_SECS for t in _refine_buckets[key]):
             del _refine_buckets[key]
-    bucket = [t for t in _refine_buckets[ip] if t > now - WINDOW_SECS]
+    bucket = [t for t in _refine_buckets.get(ip, ()) if t > now - WINDOW_SECS]
     if len(bucket) >= RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Refinement rate limit exceeded.")
     if consume:
@@ -224,7 +246,7 @@ async def critique_stream(
     x_eval_token: str | None = Header(default=None),
 ):
     is_eval = _is_eval(x_eval_token)
-    ip = request.client.host if request.client else "unknown"
+    ip = _counter_id(request.client.host if request.client else "unknown")
     stage = body.stage
     if (body.answers or body.refine) and stage is None:
         raise HTTPException(status_code=422, detail={"message": "answers and refine need a stage."})
