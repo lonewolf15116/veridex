@@ -933,7 +933,7 @@ function CritiqueProduct({ clear }: { clear: () => void }) {
 
         {/* Input card */}
         <div className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/75">Remove personal and confidential details first. OpenAI processes your text and refinement answers and may keep them for abuse monitoring for up to 30 days by default. <a className="underline" href="/privacy" target="_blank" rel="noopener noreferrer">Privacy notice ↗</a></p>
+          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/75">Remove personal and confidential details first. Your text and refinement answers go through our US server to OpenAI. OpenAI may keep content for abuse monitoring for up to 30 days by default. <a className="underline" href="/privacy" target="_blank" rel="noopener noreferrer">Privacy notice ↗</a></p>
           {(doc || done || requestError || ideaRun) && <button type="button" className="mx-6 mt-3 text-sm underline disabled:opacity-50" disabled={running || refinePhase === "running"} onClick={() => {
             if (window.confirm("Clear your draft, answers and results from this page? This cannot remove provider logs, downloads or clipboard copies.")) clear();
           }}>Clear this review</button>}
