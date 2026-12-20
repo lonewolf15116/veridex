@@ -583,7 +583,7 @@ function QuestionCard({
       <div className="border-t border-white/[0.06] px-6 py-4 space-y-3">
         {q.kind === "text" ? (
           <>
-            <textarea
+            <textarea autoComplete="off" spellCheck={false}
               value={a.text}
               disabled={a.skipped}
               maxLength={1500}
@@ -731,7 +731,7 @@ function GapsFilledBox({ record }: { record: GapsRecord }) {
 // Product (critique tool)
 // ─────────────────────────────────────────────
 
-function CritiqueProduct() {
+function CritiqueProduct({ clear }: { clear: () => void }) {
   const [doc, setDoc] = useState("");
   const [mode, setMode]   = useState<Mode>("plan");
   const [stage, setStage] = useState<Stage>("idea");
@@ -933,7 +933,10 @@ function CritiqueProduct() {
 
         {/* Input card */}
         <div className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/45">Veridex sends your text to OpenAI for analysis. OpenAI may retain content for abuse monitoring. Avoid sharing confidential information.</p>
+          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/75">Remove personal and confidential details first. OpenAI processes your text and refinement answers and may keep them for abuse monitoring for up to 30 days by default. <a className="underline" href="/privacy" target="_blank" rel="noopener noreferrer">Privacy notice ↗</a></p>
+          {(doc || done || requestError || ideaRun) && <button type="button" className="mx-6 mt-3 text-sm underline disabled:opacity-50" disabled={running || refinePhase === "running"} onClick={() => {
+            if (window.confirm("Clear your draft, answers and results from this page? This cannot remove provider logs, downloads or clipboard copies.")) clear();
+          }}>Clear this review</button>}
           {/* Mode switch */}
           <div className="px-6 pt-5">
             <div role="group" aria-label="Input mode" className="inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
@@ -968,7 +971,7 @@ function CritiqueProduct() {
             )}
           </div>
           <div className="px-6 py-5">
-            <textarea
+            <textarea autoComplete="off" spellCheck={false}
               aria-label={mode === "plan" ? "Strategy document" : "Your idea"}
               value={doc}
               onChange={e => setDoc(e.target.value.slice(0, 10000))}
@@ -1119,6 +1122,7 @@ function CritiqueProduct() {
 
 // Page
 export default function Page() {
+  const [session, setSession] = useState(0);
   function scrollToProduct() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     document.getElementById("product")?.scrollIntoView({ behavior: reduced ? "auto" : "smooth" });
@@ -1128,7 +1132,7 @@ export default function Page() {
     <main className="v-page min-h-screen">
       <PremiumLanding onTry={scrollToProduct} />
       <div className="v-workspace text-white">
-        <CritiqueProduct />
+        <CritiqueProduct key={session} clear={() => setSession(n => n + 1)} />
       </div>
       <PremiumFooter />
     </main>
