@@ -26,8 +26,10 @@ Rate limiting: 5 critiques per IP per hour, in-memory, resets on process restart
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import hmac
 import os
 import secrets
 import time
@@ -46,13 +48,15 @@ from app.services.critics import (
 )
 
 
+# Keep provider concurrency bounded even while disconnected requests finish.
+_provider_pool = ThreadPoolExecutor(max_workers=10)
 router = APIRouter()
 log = logging.getLogger("veridex.critique")
 
 LENSES = ["pre_mortem", "unit_economics", "adversarial_competitor", "execution_risk", "evidence_audit"]
 
 # ── Rate limiter ──────────────────────────────────────────────────────────────
-# Simple in-memory per-IP bucket. Each entry is a list of timestamps (floats).
+# Process-local pseudonyms avoid retaining raw network addresses in the counters.
 # We keep only timestamps within the last WINDOW_SECONDS on each check.
 
 RATE_LIMIT   = 5          # max requests per window
@@ -62,6 +66,27 @@ _ip_buckets: dict[str, list[float]] = defaultdict(list)
 _refine_buckets: dict[str, list[float]] = defaultdict(list)
 _service_requests: deque[float] = deque()
 SERVICE_RATE_LIMIT = max(1, int(os.getenv("VERIDEX_HOURLY_REQUEST_LIMIT", "60")))
+
+
+_counter_key = secrets.token_bytes(32)
+
+
+def _counter_id(address: str) -> str:
+    return hmac.digest(_counter_key, address.encode(), "sha256").hex()
+
+
+def purge_expired() -> None:
+    cutoff = time.monotonic() - WINDOW_SECS
+    for buckets in (_ip_buckets, _refine_buckets):
+        for key in list(buckets):
+            active = [t for t in buckets[key] if t > cutoff]
+            if active:
+                buckets[key] = active
+            else:
+                del buckets[key]
+    while _service_requests and _service_requests[0] <= cutoff:
+        _service_requests.popleft()
+    builder.purge_expired_tokens()
 
 
 def _check_service_limit() -> None:
@@ -78,7 +103,7 @@ def _check_refinement_limit(ip: str, consume: bool = False) -> None:
     for key in list(_refine_buckets):
         if not any(t > now - WINDOW_SECS for t in _refine_buckets[key]):
             del _refine_buckets[key]
-    bucket = [t for t in _refine_buckets[ip] if t > now - WINDOW_SECS]
+    bucket = [t for t in _refine_buckets.get(ip, ()) if t > now - WINDOW_SECS]
     if len(bucket) >= RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Refinement rate limit exceeded.")
     if consume:
@@ -150,7 +175,7 @@ class CritiqueRequest(BaseModel):
 def _is_eval(token: str | None) -> bool:
     """True when the request carries the EVAL_TOKEN configured on the server."""
     expected = os.getenv("EVAL_TOKEN", "")
-    return bool(expected) and bool(token) and secrets.compare_digest(token, expected)
+    return bool(expected) and bool(token) and secrets.compare_digest(token.encode(), expected.encode())
 
 
 # ── SSE helpers ───────────────────────────────────────────────────────────────
@@ -162,7 +187,9 @@ def _sse(event: str, data: dict) -> str:
 async def _run_one(lens: str, strategy_doc: str, queue: asyncio.Queue, stage: str | None, results: dict) -> None:
     await queue.put(_sse("pass_started", {"lens": lens}))
     try:
-        result = await asyncio.to_thread(run_critic_pass, lens, strategy_doc, stage=stage)
+        result = await asyncio.get_running_loop().run_in_executor(
+            _provider_pool, lambda: run_critic_pass(lens, strategy_doc, stage=stage)
+        )
         results[lens] = result
         await queue.put(
             _sse("pass_completed", {"lens": lens, "result": result.model_dump(exclude_none=stage is None)})
@@ -187,10 +214,16 @@ async def _stream(
     tasks = [asyncio.create_task(_run_one(lens, strategy_doc, queue, stage, results)) for lens in lenses]
 
     total_events = len(tasks) * 2  # each task: pass_started + pass_completed/error
-    for _ in range(total_events):
-        yield await queue.get()
-
-    await asyncio.gather(*tasks, return_exceptions=True)
+    try:
+        async with asyncio.timeout(105):
+            for _ in range(total_events):
+                yield await queue.get()
+    except TimeoutError:
+        return  # No done marker: clients must treat this as interrupted.
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     done: dict = {}
     if refinement is not None:
@@ -213,7 +246,7 @@ async def critique_stream(
     x_eval_token: str | None = Header(default=None),
 ):
     is_eval = _is_eval(x_eval_token)
-    ip = request.client.host if request.client else "unknown"
+    ip = _counter_id(request.client.host if request.client else "unknown")
     stage = body.stage
     if (body.answers or body.refine) and stage is None:
         raise HTTPException(status_code=422, detail={"message": "answers and refine need a stage."})
@@ -268,7 +301,7 @@ def _response(stream: AsyncIterator[str]) -> StreamingResponse:
         stream,
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },

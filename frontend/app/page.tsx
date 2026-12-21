@@ -14,6 +14,7 @@ interface Flaw {
   severity: Severity;
   description: string;
   question: string;
+  basis?: keyof typeof basisLabel | null;
   gap?: string | null;
 }
 
@@ -75,6 +76,7 @@ function critiqueToPlainText(
   extras?: ExportExtras
 ): string {
   const lines: string[] = [extras ? "VERIDEX REFINED CRITIQUE" : "VERIDEX CRITIQUE", "═".repeat(60), ""];
+  lines.push(...briefLines(lensStates, !!extras, false));
   for (const lens of lenses) {
     const state = lensStates[lens.id];
     if (state.status !== "done") continue;
@@ -110,6 +112,7 @@ function critiqueToMarkdown(
   extras?: ExportExtras
 ): string {
   const lines: string[] = [extras ? "# Veridex Refined Critique" : "# Veridex Critique", ""];
+  lines.push(...briefLines(lensStates, !!extras, true));
   for (const lens of lenses) {
     const state = lensStates[lens.id];
     if (state.status !== "done") continue;
@@ -416,7 +419,8 @@ async function describeRequestError(res: Response, isRefine = false): Promise<st
     const d = (detail ?? {}) as { limit?: number; retry_after_seconds?: number };
     const header = Number(res.headers.get("Retry-After"));
     const secs = d.retry_after_seconds ?? (Number.isFinite(header) && header > 0 ? header : null);
-    const limit = d.limit ?? 5;
+    if (!d.limit) return "The service is busy or a request limit was reached. Please try again later.";
+    const limit = d.limit;
     const wait = secs == null
       ? "later"
       : secs < 90 ? "in about a minute" : `in about ${Math.ceil(secs / 60)} minutes`;
@@ -442,14 +446,17 @@ async function streamCritique(
   signal: AbortSignal,
   onEvent: (event: string, payload: SsePayload) => void,
 ): Promise<{ error: string | null; status: number | null }> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "https://veridex-backend-n0nf.onrender.com" : "http://127.0.0.1:8000");
   const isRefine = "refine" in body;
   try {
     const res = await fetch(`${apiUrl}/api/v1/critique/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
     });
 
     if (!res.ok || !res.body) {
@@ -459,6 +466,7 @@ async function streamCritique(
     const reader  = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let finished = false;
 
     while (true) {
       const { done: streamDone, value } = await reader.read();
@@ -479,13 +487,15 @@ async function streamCritique(
 
         let payload: SsePayload;
         try { payload = JSON.parse(data) as SsePayload; } catch { continue; }
+        if (event === "done") finished = true;
         onEvent(event, payload);
       }
     }
+    if (!finished) return { error: "The connection closed before the review finished. Please try again.", status: res.status };
     return { error: null, status: res.status };
   } catch (err: unknown) {
     if (err instanceof Error && err.name === "AbortError") return { error: null, status: null };
-    console.error("Stream error:", err);
+
     return {
       error: "Couldn't reach the Veridex server. It may be waking up after being idle. Wait a minute and try again.",
       status: null,
@@ -576,7 +586,7 @@ function QuestionCard({
       <div className="border-t border-white/[0.06] px-6 py-4 space-y-3">
         {q.kind === "text" ? (
           <>
-            <textarea
+            <textarea autoComplete="off" spellCheck={false}
               value={a.text}
               disabled={a.skipped}
               maxLength={1500}
@@ -724,7 +734,82 @@ function GapsFilledBox({ record }: { record: GapsRecord }) {
 // Product (critique tool)
 // ─────────────────────────────────────────────
 
-function CritiqueProduct() {
+const priority = { critical: 4, high: 3, medium: 2, low: 1 };
+const basisLabel = {
+  missing: "Evidence gap",
+  contradiction: "Possible contradiction",
+  stated_fact: "Based on your account",
+};
+
+function decisionBrief(states: Record<LensId, LensState>, refined: boolean) {
+  const scope = LENSES.filter(l => !refined || states[l.id].status !== "idle");
+  const completed = scope.filter(l => states[l.id].status === "done");
+  const candidates = completed.flatMap(lens => {
+    const state = states[lens.id];
+    return state.status === "done" ? state.result.flaws.map((f, index) => ({
+      lens, index, severity: f.severity, gap: f.gap,
+      question: f.question.trim() || f.title,
+      basis: f.basis && basisLabel[f.basis],
+    })) : [];
+  });
+  // Break severity ties by cross-lens recurrence, then round-robin by source order.
+  const support = (gap?: string | null) => gap
+    ? new Set(candidates.filter(c => c.gap === gap).map(c => c.lens.id)).size : 1;
+  candidates.sort((a,b) => priority[b.severity] - priority[a.severity]
+    || support(b.gap) - support(a.gap) || a.index - b.index);
+  const picks: typeof candidates = [];
+  const key = (q: string) => q.toLowerCase().replace(/\s+/g, " ");
+  for (const c of candidates) {
+    if (picks.some(p => key(p.question) === key(c.question) || (c.gap && c.gap === p.gap))) continue;
+    picks.push(c);
+    if (picks.length === 3) break;
+  }
+  const coverage = [refined && "Updated lenses only", completed.length < scope.length && "Partial review",
+    `${completed.length} of ${scope.length} lenses completed`].filter(Boolean).join(" · ");
+  return { picks, coverage };
+}
+
+const decisionRule = "Before you commit, write down what answer to the first question would make you change course. Test that first.";
+const sourceLine = (p: ReturnType<typeof decisionBrief>["picks"][number]) =>
+  [p.severity.toUpperCase(), p.lens.label, p.basis].filter(Boolean).join(" · ");
+
+function briefLines(states: Record<LensId, LensState>, refined: boolean, markdown: boolean) {
+  const { picks, coverage } = decisionBrief(states, refined);
+  const heading = markdown ? "## " : "";
+  return picks.length ? [heading + "Decision brief", "", coverage, "",
+    ...picks.flatMap((p,i) => [`${i+1}. ${p.question} (${sourceLine(p)})`, ""]),
+    decisionRule, "", heading + "Full analysis", ""] : [];
+}
+
+function DecisionBrief({ states, refined = false }: { states: Record<LensId, LensState>; refined?: boolean }) {
+  const { picks, coverage } = decisionBrief(states, refined);
+  if (!picks.length) return null;
+  return (
+    <div data-brief="" className="space-y-6">
+      <section aria-label="Decision brief" className="rounded-2xl border border-[#506990] bg-[#182b4b] p-5 sm:p-7 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-serif text-3xl tracking-tight text-white">Decision brief</h3>
+          <span className="text-xs text-[#c5d7fa]">{coverage}</span>
+        </div>
+        <ol className="divide-y divide-white/15">
+          {picks.map((p,i) => (
+            <li key={i} className="flex gap-3 py-5">
+              <span aria-hidden className="shrink-0 whitespace-nowrap font-mono text-xs text-[#aecaff]">0{i+1}</span>
+              <div className="min-w-0">
+                <p className="mb-2 text-xs text-[#c5d7fa]">{sourceLine(p)}</p>
+                <p className={i === 0 ? "text-xl leading-snug text-white sm:text-2xl" : "text-base leading-snug text-white/90"}>{p.question}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className="rounded-xl bg-[#10203b] p-4 text-sm leading-relaxed text-[#d0e1ff]">{decisionRule}</p>
+      </section>
+      <h3 className="text-lg font-medium text-white">Full analysis</h3>
+    </div>
+  );
+}
+
+function CritiqueProduct({ clear }: { clear: () => void }) {
   const [doc, setDoc] = useState("");
   const [mode, setMode]   = useState<Mode>("plan");
   const [stage, setStage] = useState<Stage>("idea");
@@ -882,7 +967,7 @@ function CritiqueProduct() {
   const refinedIds       = refinement?.lenses ?? refinedActive.map(l => l.id as string);
   const notRerun         = LENSES.filter(l => !refinedIds.includes(l.id));
   const showRefined      = (refinePhase === "running" || refinePhase === "done") && gapsRecord !== null;
-  const refinedExportable = refinePhase === "done" && refinedCompleted > 0 && gapsRecord !== null;
+  const refinedExportable = refinePhase === "done" && refinedActive.some(l => refinedStates[l.id].status === "done") && gapsRecord !== null;
 
   const firstCritique = (
     <>
@@ -890,7 +975,7 @@ function CritiqueProduct() {
       {anyResults && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Tag>{running ? "Running five lenses in parallel" : done ? "Critique complete" : "Finishing…"}</Tag>
+            <Tag>{running ? "Running five lenses in parallel" : done ? (LENSES.every(l => lensStates[l.id].status === "done") ? "Critique complete" : "Critique incomplete") : "Critique interrupted"}</Tag>
             <p className="text-[11px] text-white/25 font-mono">{completedCount}&nbsp;/&nbsp;{LENSES.length}</p>
           </div>
           <div className="h-px w-full bg-white/[0.06] rounded-full overflow-hidden">
@@ -902,7 +987,7 @@ function CritiqueProduct() {
         </div>
       )}
 
-      {/* Lens panels */}
+      {!running && anyResults && <DecisionBrief states={lensStates} />}
       {anyResults && (
         <div className="space-y-3">
           {LENSES.map(lens => (
@@ -926,7 +1011,10 @@ function CritiqueProduct() {
 
         {/* Input card */}
         <div className="rounded-2xl border border-white/10 bg-[#111] overflow-hidden">
-          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/45">Submitted text is sent to OpenAI for analysis and is not stored on Veridex servers. Avoid sharing confidential information.</p>
+          <p className="px-6 pt-5 text-[12px] leading-relaxed text-white/75">Remove personal and confidential details first. Your text and refinement answers go through our US server to OpenAI. OpenAI may keep content for abuse monitoring for up to 30 days by default. <a className="underline" href="/privacy" target="_blank" rel="noopener noreferrer">Privacy notice ↗</a></p>
+          {(doc || done || requestError || ideaRun) && <button type="button" className="mx-6 mt-3 text-sm underline disabled:opacity-50" disabled={running || refinePhase === "running"} onClick={() => {
+            if (window.confirm("Clear your draft, answers and results from this page? This cannot remove provider logs, downloads or clipboard copies.")) clear();
+          }}>Clear this review</button>}
           {/* Mode switch */}
           <div className="px-6 pt-5">
             <div role="group" aria-label="Input mode" className="inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
@@ -961,7 +1049,7 @@ function CritiqueProduct() {
             )}
           </div>
           <div className="px-6 py-5">
-            <textarea
+            <textarea autoComplete="off" spellCheck={false}
               aria-label={mode === "plan" ? "Strategy document" : "Your idea"}
               value={doc}
               onChange={e => setDoc(e.target.value.slice(0, 10000))}
@@ -1024,7 +1112,7 @@ function CritiqueProduct() {
             <h3 className="text-[20px] font-semibold tracking-[-0.01em] text-white">Refined critique</h3>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Tag>{refinePhase === "running" ? "Re-running the lenses your answers affect" : "Refinement complete"}</Tag>
+                <Tag>{refinePhase === "running" ? "Re-running the lenses your answers affect" : refinement && refinedActive.every(l => refinedStates[l.id].status === "done") ? "Refinement complete" : "Refinement incomplete"}</Tag>
                 <p className="text-[11px] text-white/25 font-mono">{refinedCompleted}&nbsp;/&nbsp;{refinedTotal}</p>
               </div>
               <div className="h-px w-full bg-white/[0.06] rounded-full overflow-hidden">
@@ -1034,6 +1122,7 @@ function CritiqueProduct() {
                 />
               </div>
             </div>
+            {refinePhase === "done" && <DecisionBrief states={refinedStates} refined />}
             {refinedActive.length > 0 && (
               <div className="space-y-3">
                 {refinedActive.map(lens => (
@@ -1101,7 +1190,7 @@ function CritiqueProduct() {
             }}
           />
         ) : (
-          done && completedCount > 0 && refinePhase !== "running" && (
+          done && LENSES.some(l => lensStates[l.id].status === "done") && refinePhase !== "running" && (
             <ExportBar lensStates={lensStates} />
           )
         )}
@@ -1112,6 +1201,7 @@ function CritiqueProduct() {
 
 // Page
 export default function Page() {
+  const [session, setSession] = useState(0);
   function scrollToProduct() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     document.getElementById("product")?.scrollIntoView({ behavior: reduced ? "auto" : "smooth" });
@@ -1121,7 +1211,7 @@ export default function Page() {
     <main className="v-page min-h-screen">
       <PremiumLanding onTry={scrollToProduct} />
       <div className="v-workspace text-white">
-        <CritiqueProduct />
+        <CritiqueProduct key={session} clear={() => setSession(n => n + 1)} />
       </div>
       <PremiumFooter />
     </main>
