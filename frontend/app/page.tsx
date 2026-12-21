@@ -14,6 +14,7 @@ interface Flaw {
   severity: Severity;
   description: string;
   question: string;
+  basis?: keyof typeof basisLabel | null;
   gap?: string | null;
 }
 
@@ -75,6 +76,7 @@ function critiqueToPlainText(
   extras?: ExportExtras
 ): string {
   const lines: string[] = [extras ? "VERIDEX REFINED CRITIQUE" : "VERIDEX CRITIQUE", "═".repeat(60), ""];
+  lines.push(...briefLines(lensStates, !!extras, false));
   for (const lens of lenses) {
     const state = lensStates[lens.id];
     if (state.status !== "done") continue;
@@ -110,6 +112,7 @@ function critiqueToMarkdown(
   extras?: ExportExtras
 ): string {
   const lines: string[] = [extras ? "# Veridex Refined Critique" : "# Veridex Critique", ""];
+  lines.push(...briefLines(lensStates, !!extras, true));
   for (const lens of lenses) {
     const state = lensStates[lens.id];
     if (state.status !== "done") continue;
@@ -731,6 +734,81 @@ function GapsFilledBox({ record }: { record: GapsRecord }) {
 // Product (critique tool)
 // ─────────────────────────────────────────────
 
+const priority = { critical: 4, high: 3, medium: 2, low: 1 };
+const basisLabel = {
+  missing: "Evidence gap",
+  contradiction: "Possible contradiction",
+  stated_fact: "Based on your account",
+};
+
+function decisionBrief(states: Record<LensId, LensState>, refined: boolean) {
+  const scope = LENSES.filter(l => !refined || states[l.id].status !== "idle");
+  const completed = scope.filter(l => states[l.id].status === "done");
+  const candidates = completed.flatMap(lens => {
+    const state = states[lens.id];
+    return state.status === "done" ? state.result.flaws.map((f, index) => ({
+      lens, index, severity: f.severity, gap: f.gap,
+      question: f.question.trim() || f.title,
+      basis: f.basis && basisLabel[f.basis],
+    })) : [];
+  });
+  // Break severity ties by cross-lens recurrence, then round-robin by source order.
+  const support = (gap?: string | null) => gap
+    ? new Set(candidates.filter(c => c.gap === gap).map(c => c.lens.id)).size : 1;
+  candidates.sort((a,b) => priority[b.severity] - priority[a.severity]
+    || support(b.gap) - support(a.gap) || a.index - b.index);
+  const picks: typeof candidates = [];
+  const key = (q: string) => q.toLowerCase().replace(/\s+/g, " ");
+  for (const c of candidates) {
+    if (picks.some(p => key(p.question) === key(c.question) || (c.gap && c.gap === p.gap))) continue;
+    picks.push(c);
+    if (picks.length === 3) break;
+  }
+  const coverage = [refined && "Updated lenses only", completed.length < scope.length && "Partial review",
+    `${completed.length} of ${scope.length} lenses completed`].filter(Boolean).join(" · ");
+  return { picks, coverage };
+}
+
+const decisionRule = "Before you commit, write down what answer to the first question would make you change course. Test that first.";
+const sourceLine = (p: ReturnType<typeof decisionBrief>["picks"][number]) =>
+  [p.severity.toUpperCase(), p.lens.label, p.basis].filter(Boolean).join(" · ");
+
+function briefLines(states: Record<LensId, LensState>, refined: boolean, markdown: boolean) {
+  const { picks, coverage } = decisionBrief(states, refined);
+  const heading = markdown ? "## " : "";
+  return picks.length ? [heading + "Decision brief", "", coverage, "",
+    ...picks.flatMap((p,i) => [`${i+1}. ${p.question} (${sourceLine(p)})`, ""]),
+    decisionRule, "", heading + "Full analysis", ""] : [];
+}
+
+function DecisionBrief({ states, refined = false }: { states: Record<LensId, LensState>; refined?: boolean }) {
+  const { picks, coverage } = decisionBrief(states, refined);
+  if (!picks.length) return null;
+  return (
+    <div data-brief="" className="space-y-6">
+      <section aria-label="Decision brief" className="rounded-2xl border border-[#506990] bg-[#182b4b] p-5 sm:p-7 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-serif text-3xl tracking-tight text-white">Decision brief</h3>
+          <span className="text-xs text-[#c5d7fa]">{coverage}</span>
+        </div>
+        <ol className="divide-y divide-white/15">
+          {picks.map((p,i) => (
+            <li key={i} className="flex gap-3 py-5">
+              <span aria-hidden className="shrink-0 whitespace-nowrap font-mono text-xs text-[#aecaff]">0{i+1}</span>
+              <div className="min-w-0">
+                <p className="mb-2 text-xs text-[#c5d7fa]">{sourceLine(p)}</p>
+                <p className={i === 0 ? "text-xl leading-snug text-white sm:text-2xl" : "text-base leading-snug text-white/90"}>{p.question}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className="rounded-xl bg-[#10203b] p-4 text-sm leading-relaxed text-[#d0e1ff]">{decisionRule}</p>
+      </section>
+      <h3 className="text-lg font-medium text-white">Full analysis</h3>
+    </div>
+  );
+}
+
 function CritiqueProduct({ clear }: { clear: () => void }) {
   const [doc, setDoc] = useState("");
   const [mode, setMode]   = useState<Mode>("plan");
@@ -909,7 +987,7 @@ function CritiqueProduct({ clear }: { clear: () => void }) {
         </div>
       )}
 
-      {/* Lens panels */}
+      {!running && anyResults && <DecisionBrief states={lensStates} />}
       {anyResults && (
         <div className="space-y-3">
           {LENSES.map(lens => (
@@ -1044,6 +1122,7 @@ function CritiqueProduct({ clear }: { clear: () => void }) {
                 />
               </div>
             </div>
+            {refinePhase === "done" && <DecisionBrief states={refinedStates} refined />}
             {refinedActive.length > 0 && (
               <div className="space-y-3">
                 {refinedActive.map(lens => (

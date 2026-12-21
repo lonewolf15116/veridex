@@ -40,6 +40,12 @@ with sync_playwright() as driver:
         assert len(statuses) == before
         p.get_by_role("button", name="Run critique", exact=True).click()
         p.get_by_text("Critique complete", exact=True).wait_for()
+        brief = p.locator("[data-brief]").first
+        brief.wait_for()
+        assert brief.locator("li > span").first.evaluate("el => el.offsetHeight <= 20 || getComputedStyle(el).whiteSpace === 'nowrap'")
+        assert 1 <= brief.locator("li").count() <= 3
+        assert brief.evaluate("el => el.nextElementSibling.querySelectorAll('.v-lens-header').length") == 5
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if mode == "idea":
             p.get_by_placeholder("Your answer, in your own words").first.fill("No customers interviewed yet.")
             p.get_by_text("Re-run with my answers", exact=False).first.click()
@@ -48,6 +54,8 @@ with sync_playwright() as driver:
             p.get_by_text("Download .md", exact=False).first.click()
         data = Path(info.value.path()).read_text()
         assert "VERIDEX" in data.upper() and "refine_token" not in data
+        assert data.index("## Decision brief") < data.index("## Full analysis")
+        assert ("Updated lenses only" in data) == (mode == "idea")
         for confirm in (False, True):
             p.once("dialog", lambda d: d.accept() if confirm else d.dismiss())
             p.get_by_text("Clear this review", exact=True).click()
